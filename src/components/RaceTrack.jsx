@@ -1,9 +1,27 @@
 import { useState, useEffect, useRef } from 'react'
 import { initRaceState, tickRace } from '../utils/gameLogic'
 import { GAME_CONFIG } from '../utils/constants'
+import HorseSprite from './HorseSprite'
 
 const MEDAL = ['🥇', '🥈', '🥉']
 const TYPE_COLOR = { Short: '#4ade80', Medium: '#60a5fa', Long: '#c084fc' }
+
+// Cosmetic only. Scaled so a "length" matches what you see on screen: one
+// sprite is roughly 1/8 of the race's progress range, so gap 0.125 = 1 length.
+const LENGTHS_PER_UNIT = 8
+const PHOTO_FINISH_LENGTHS = 0.25 // ~7% of races; ties always count
+function marginLabel(lengths) {
+  if (lengths < 0.15) return 'by a nose'
+  if (lengths < 0.35) return 'by a head'
+  if (lengths < 0.7) return 'by a neck'
+  if (lengths < 1.5) return 'by a length'
+  return `by ${Math.round(lengths)} lengths`
+}
+const ordinal = n => ['1st', '2nd', '3rd'][n - 1] || `${n}th`
+
+// Where the nose sits, as % of track width, at 0% and 100% progress.
+const START_PCT = 13
+const FINISH_PCT = 94
 
 function WinnerBanner({ result, visible }) {
   return (
@@ -16,7 +34,9 @@ function WinnerBanner({ result, visible }) {
         <div className="bg-slate-900 border border-yellow-500/40 rounded-2xl shadow-2xl shadow-black/40 px-7 py-4 min-w-[22rem]">
           <div className="text-center">
             <div className="font-display text-yellow-400 font-black text-2xl">🏆 {result.win?.name} wins!</div>
-            <div className="font-mono text-slate-500 text-xs mt-0.5">{result.winOdds}x odds</div>
+            <div className="font-mono text-slate-500 text-xs mt-0.5">
+              {result.winOdds}x odds{result.margin ? ` · won ${result.margin}` : ''}
+            </div>
           </div>
           {(result.place || result.show) && (
             <div className="flex items-center justify-center gap-8 mt-3 pt-3 border-t border-slate-800">
@@ -46,6 +66,8 @@ export default function RaceTrack({ race, bets, players, onComplete }) {
   const [cfbAlert, setCfbAlert] = useState(null)
   const [winnerData, setWinnerData] = useState(null)
   const [winnerVisible, setWinnerVisible] = useState(false)
+  const [photoFinish, setPhotoFinish] = useState(false)
+  const gapRef = useRef({ lengths: null, tie: false })
   const intervalRef = useRef(null)
   const prevCFBRef = useRef(null)
   const completedRef = useRef(false)
@@ -72,6 +94,15 @@ export default function RaceTrack({ race, bets, players, onComplete }) {
           setTimeout(() => setCfbAlert(null), 2500)
         }
 
+        // First horse across the line: measure how far clear of the field it is.
+        if (prev.finished.length === 0 && next.finished.length > 0) {
+          const chasing = horses.filter(h => !next.finished.includes(h.id))
+          const runnerUp = chasing.length ? Math.max(...chasing.map(h => next.positions[h.id])) : 0
+          const tie = next.finished.length > 1
+          gapRef.current = { tie, lengths: tie ? 0 : (1 - runnerUp) * LENGTHS_PER_UNIT }
+          if (tie || gapRef.current.lengths < PHOTO_FINISH_LENGTHS) setPhotoFinish(true)
+        }
+
         if (next.done && !completedRef.current) {
           completedRef.current = true
           clearInterval(intervalRef.current)
@@ -83,10 +114,13 @@ export default function RaceTrack({ race, bets, players, onComplete }) {
             winOdds: odds[winId],
             place: placeId ? horses.find(h => h.id === placeId) : null,
             show: showId ? horses.find(h => h.id === showId) : null,
+            margin: gapRef.current.tie ? null : marginLabel(gapRef.current.lengths ?? 99),
           })
           requestAnimationFrame(() => requestAnimationFrame(() => setWinnerVisible(true)))
 
-          setTimeout(() => onComplete(next.finished, next.dnf), 1800)
+          // Linger a little longer on a photo finish so the stamp can be read.
+          const lingerMs = gapRef.current.tie || (gapRef.current.lengths ?? 99) < PHOTO_FINISH_LENGTHS ? 2800 : 1800
+          setTimeout(() => onComplete(next.finished, next.dnf), lingerMs)
         }
 
         return next
@@ -96,10 +130,11 @@ export default function RaceTrack({ race, bets, players, onComplete }) {
     return () => clearInterval(intervalRef.current)
   }, [horses, odds, onComplete])
 
-  // Sort lanes: leader on top
-  const displayHorses = [...horses].sort(
-    (a, b) => (raceState.positions[b.id] || 0) - (raceState.positions[a.id] || 0)
-  )
+  // Lanes stay in post-position order (no rows jumping around mid-race);
+  // the live running order is shown in the right-hand column instead.
+  const runningOrder = [...horses]
+    .sort((a, b) => (raceState.positions[b.id] || 0) - (raceState.positions[a.id] || 0))
+    .map(h => h.id)
 
   return (
     <div className="min-h-screen w-full bg-slate-950 flex flex-col">
@@ -152,39 +187,41 @@ export default function RaceTrack({ race, bets, players, onComplete }) {
 
       {/* Race lanes — full width, grow to fill all available height */}
       <div className="flex-1 flex flex-col p-3 gap-2 min-h-0">
-        {displayHorses.map(horse => {
+        {horses.map(horse => {
           const pos = raceState.positions[horse.id] || 0
           const finishIdx = raceState.finished.indexOf(horse.id)
           const isFinished = finishIdx >= 0
           const isDnf = raceState.dnf.includes(horse.id)
           const isBetHorse = betHorseIds.has(horse.id)
           const isCFB = raceState.comeFromBehind.activeHorse === horse.id
-          const pct = 2 + pos * 89
+          const pct = START_PCT + pos * (FINISH_PCT - START_PCT)
           // Non-DNF finishers get medals — DNF horses don't count toward placement
           const placementIdx = isFinished && !isDnf
             ? raceState.finished.filter(id => !raceState.dnf.includes(id)).indexOf(horse.id)
             : -1
+          const isWinner = placementIdx === 0
+          const liveRank = runningOrder.indexOf(horse.id) + 1
 
           return (
             <div
               key={horse.id}
               className={`flex-1 flex items-stretch rounded-xl overflow-hidden border min-h-0 ${
-                isDnf ? 'border-slate-700 opacity-60' : isBetHorse ? 'border-yellow-500' : 'border-slate-800'
+                isDnf ? 'border-slate-700 opacity-60' : isWinner ? 'border-yellow-400 shadow-[0_0_18px_rgba(224,189,82,0.45)]' : isBetHorse ? 'border-yellow-500' : 'border-slate-800'
               }`}
             >
               {/* Left: horse info — fixed width */}
-              <div className={`flex items-center gap-3 px-4 flex-shrink-0 w-56 ${isDnf ? 'bg-slate-900/50' : 'bg-slate-900'}`}>
+              <div className={`flex items-center gap-2 sm:gap-3 px-2 sm:px-4 flex-shrink-0 w-24 sm:w-56 ${isDnf ? 'bg-slate-900/50' : 'bg-slate-900'}`}>
                 <div
-                  className="w-10 h-10 rounded-full flex items-center justify-center text-sm font-black text-white flex-shrink-0"
+                  className="w-7 h-7 sm:w-10 sm:h-10 rounded-full flex items-center justify-center text-xs sm:text-sm font-black text-white flex-shrink-0"
                   style={{ backgroundColor: horse.color }}
                 >
                   {horse.number}
                 </div>
                 <div className="min-w-0">
-                  <div className={`font-display font-bold truncate ${isBetHorse ? 'text-yellow-400' : isDnf ? 'text-slate-500' : 'text-white'}`}>
+                  <div className={`font-display font-bold text-xs sm:text-base truncate ${isBetHorse ? 'text-yellow-400' : isDnf ? 'text-slate-500' : 'text-white'}`}>
                     {horse.name}{isBetHorse ? ' ⭐' : ''}
                   </div>
-                  <div className="text-slate-500 text-xs truncate">{horse.jockey}</div>
+                  <div className="hidden sm:block text-slate-500 text-xs truncate">{horse.jockey}</div>
                 </div>
                 {isCFB && (
                   <span className="text-xs bg-orange-500 text-white px-1.5 py-0.5 rounded-full font-bold cfb-active flex-shrink-0 ml-auto">
@@ -194,37 +231,33 @@ export default function RaceTrack({ race, bets, players, onComplete }) {
               </div>
 
               {/* Track — fills remaining width and full lane height */}
-              <div className={`flex-1 relative lane-track ${isDnf ? 'bg-slate-900' : 'bg-emerald-950'}`}>
+              <div className={`flex-1 relative overflow-hidden ${isDnf ? 'bg-slate-900' : 'lane-track'}`}>
+                <div className="start-line" style={{ left: `${START_PCT}%` }} />
+                <div className="finish-post" style={{ left: `${FINISH_PCT}%` }} />
                 <div
-                  className="absolute top-0 bottom-0 w-px"
-                  style={{
-                    right: '7%',
-                    background: 'repeating-linear-gradient(180deg, white 0px, white 5px, transparent 5px, transparent 10px)',
-                    opacity: 0.3,
-                  }}
-                />
-                <div
-                  className="absolute top-1/2 -translate-y-1/2 select-none pointer-events-none"
+                  className="absolute top-1/2 select-none pointer-events-none"
                   style={{
                     left: `${pct}%`,
-                    fontSize: 'clamp(1.5rem, 3vh, 2.5rem)',
-                    lineHeight: 1,
-                    transition: isFinished ? 'none' : `left ${GAME_CONFIG.RACE_UPDATE_INTERVAL_MS}ms linear`,
-                    filter: isDnf ? 'grayscale(1) opacity(0.4)' : isCFB ? 'brightness(2) drop-shadow(0 0 10px orange)' : 'none',
+                    transform: 'translate(-94%, -50%)',
+                    // Horses the engine finishes in bulk (everyone behind 3rd) glide to the post instead of teleporting.
+                    transition: `left ${isFinished ? 700 : GAME_CONFIG.RACE_UPDATE_INTERVAL_MS}ms ${isFinished ? 'ease-out' : 'linear'}`,
+                    filter: isDnf ? 'grayscale(1) opacity(0.4)' : isCFB ? 'brightness(1.6) drop-shadow(0 0 10px orange)' : 'none',
                   }}
                 >
-                  🐎
+                  <HorseSprite number={horse.number} silk={horse.color} running={!raceState.done} />
                 </div>
               </div>
 
               {/* Right: position — fixed width */}
-              <div className={`flex items-center justify-center flex-shrink-0 w-16 border-l border-slate-800 ${isDnf ? 'bg-slate-900/50' : 'bg-slate-900'}`}>
+              <div className={`flex items-center justify-center flex-shrink-0 w-11 sm:w-16 border-l border-slate-800 ${isDnf ? 'bg-slate-900/50' : 'bg-slate-900'}`}>
                 {isDnf ? (
                   <span className="text-xs font-black text-red-600">DNF</span>
                 ) : placementIdx >= 0 ? (
                   <span className="text-2xl">{MEDAL[placementIdx] || `#${placementIdx + 1}`}</span>
                 ) : (
-                  <span className="text-slate-500 text-xs tabular-nums">{Math.round(pos * 100)}%</span>
+                  <span className={`font-mono text-sm tabular-nums ${liveRank === 1 ? 'text-yellow-400 font-bold' : 'text-slate-500'}`}>
+                    {ordinal(liveRank)}
+                  </span>
                 )}
               </div>
             </div>
@@ -259,6 +292,15 @@ export default function RaceTrack({ race, bets, players, onComplete }) {
           </div>
         )}
       </div>
+
+      {photoFinish && (
+        <div
+          className="fixed left-1/2 top-1/2 z-50 photo-stamp pointer-events-none border-4 border-yellow-400 text-yellow-400 bg-slate-950/85 px-8 py-3 rounded-lg font-display font-black text-4xl tracking-widest uppercase"
+          role="status"
+        >
+          Photo finish
+        </div>
+      )}
 
       <WinnerBanner result={winnerData} visible={winnerVisible} />
     </div>
