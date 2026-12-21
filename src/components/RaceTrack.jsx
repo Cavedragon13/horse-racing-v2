@@ -238,7 +238,7 @@ export default function RaceTrack({ race, bets, players, onComplete }) {
                   className="absolute top-1/2 select-none pointer-events-none"
                   style={{
                     left: `${pct}%`,
-                    transform: 'translate(-94%, -50%)',
+                    transform: 'translate(-86%, -50%)',
                     // Horses the engine finishes in bulk (everyone behind 3rd) glide to the post instead of teleporting.
                     transition: `left ${isFinished ? 700 : GAME_CONFIG.RACE_UPDATE_INTERVAL_MS}ms ${isFinished ? 'ease-out' : 'linear'}`,
                     filter: isDnf ? 'grayscale(1) opacity(0.4)' : isCFB ? 'brightness(1.6) drop-shadow(0 0 10px orange)' : 'none',
