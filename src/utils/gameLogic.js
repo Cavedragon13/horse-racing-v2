@@ -173,6 +173,11 @@ export function tickRace(state, horses) {
     cfb = { ...cfb, activeHorse: null };
   }
 
+  // Horses that cross the line this tick, with how far through the tick they
+  // got there (0 = start, 1 = end), so a same-tick finish goes to whoever was
+  // actually first rather than whoever happens to be earlier in the array.
+  const crossed = [];
+
   horses.forEach(horse => {
     if (newFinished.includes(horse.id)) return;
 
@@ -189,19 +194,23 @@ export function tickRace(state, horses) {
 
     if (cfb.activeHorse === horse.id) speed *= 2.0;
 
-    const newPos = Math.min(1.0, progress + speed);
-    newPositions[horse.id] = newPos;
-    if (newPos >= 1.0) newFinished.push(horse.id);
+    const rawPos = progress + speed;
+    newPositions[horse.id] = Math.min(1.0, rawPos);
+    if (rawPos >= 1.0) crossed.push({ id: horse.id, t: (1 - progress) / speed });
   });
+
+  crossed.sort((a, b) => a.t - b.t).forEach(c => newFinished.push(c.id));
 
   // After the top 3 have placed, instantly finish all remaining horses (no DNF)
   if (newFinished.length >= 3) {
-    horses.forEach(horse => {
-      if (!newFinished.includes(horse.id)) {
+    // Order the stragglers by how far along they were, not by array position.
+    horses
+      .filter(horse => !newFinished.includes(horse.id))
+      .sort((a, b) => newPositions[b.id] - newPositions[a.id])
+      .forEach(horse => {
         newPositions[horse.id] = 1.0;
         newFinished.push(horse.id);
-      }
-    });
+      });
   }
 
   const done = newFinished.length === horses.length;

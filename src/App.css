@@ -1,13 +1,47 @@
-/* Race track lane stripe pattern */
+/* Race track: mown-turf stripes between two white running rails */
 .lane-track {
-  background-image: repeating-linear-gradient(
-    90deg,
-    transparent,
-    transparent 48px,
-    rgba(255, 255, 255, 0.03) 48px,
-    rgba(255, 255, 255, 0.03) 50px
-  );
+  background:
+    linear-gradient(180deg, rgba(0,0,0,0.28), transparent 22%, transparent 78%, rgba(0,0,0,0.22)),
+    repeating-linear-gradient(90deg, #0f3d29 0 56px, #124632 56px 112px);
+  border-top: 3px solid rgba(244, 239, 224, 0.55);
+  border-bottom: 3px solid rgba(244, 239, 224, 0.55);
 }
+
+/* Starting line and finish post */
+.start-line {
+  position: absolute; top: 0; bottom: 0; width: 2px;
+  background: rgba(244, 239, 224, 0.28);
+}
+.finish-post {
+  position: absolute; top: 0; bottom: 0; width: 10px;
+  background: repeating-conic-gradient(#f4efe0 0% 25%, #111 0% 50%) 0 0 / 10px 10px;
+  box-shadow: 0 0 14px rgba(224, 189, 82, 0.55);
+}
+
+/* Gallop: legs swing in two alternating pairs, body bobs slightly */
+.horse-leg { transform-box: view-box; }
+.horse-running .leg-a { animation: leg-swing 0.34s ease-in-out infinite alternate; }
+.horse-running .leg-b { animation: leg-swing 0.34s ease-in-out infinite alternate-reverse; }
+.horse-running .horse-body { animation: gallop-bob 0.17s ease-in-out infinite alternate; }
+@keyframes leg-swing {
+  from { transform: rotate(-34deg); }
+  to   { transform: rotate(34deg); }
+}
+@keyframes gallop-bob {
+  from { transform: translateY(0); }
+  to   { transform: translateY(-2.5px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .horse-running .leg-a, .horse-running .leg-b, .horse-running .horse-body { animation: none; }
+}
+
+/* Photo-finish stamp */
+@keyframes stamp-in {
+  0%   { transform: translate(-50%, -50%) scale(2.2) rotate(-8deg); opacity: 0; }
+  60%  { transform: translate(-50%, -50%) scale(0.95) rotate(-4deg); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1) rotate(-4deg); opacity: 1; }
+}
+.photo-stamp { animation: stamp-in 0.45s ease-out forwards; }
 
 /* CFB flash animation */
 @keyframes cfb-flash {
